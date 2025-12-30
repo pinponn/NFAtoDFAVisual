@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Finite Automata Visualizer - NFA to DFA Converter</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+        }
+        .no-select {
+            user-select: none;
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef } = React;
+
+        // Icon components (simplified versions)
+        const AlertCircle = ({ size = 24 }) => (
+            <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="12" y1="8" x2="12" y2="12"/>
+                <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+        );
+
+        const Play = ({ size = 24 }) => (
+            <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+        );
+
+        const Trash2 = ({ size = 24 }) => (
+            <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="3 6 5 6 21 6"/>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            </svg>
+        );
+
+        const Plus = ({ size = 24 }) => (
+            <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+        );
+
+        const CheckCircle = ({ size = 24 }) => (
+            <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                <polyline points="22 4 12 14.01 9 11.01"/>
+            </svg>
+        );
+
+        const AutomataVisualizer = () => {
+            const [nfa, setNfa] = useState({
+                states: [],
+                transitions: [],
+                alphabet: ['a', 'b']
+            });
+            
+            const [dfa, setDfa] = useState(null);
+            const [mode, setMode] = useState('nfa');
+            const [selectedState, setSelectedState] = useState(null);
+            const [errors, setErrors] = useState([]);
+            const [alphabetInput, setAlphabetInput] = useState('a,b');
+            const [draggingState, setDraggingState] = useState(null);
+            const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+            
+            // Transition form state
+            const [transFrom, setTransFrom] = useState('');
+            const [transTo, setTransTo] = useState('');
+            const [transSymbol, setTransSymbol] = useState('');
+            
+            const svgRef = useRef(null);
+
+            const currentAutomaton = mode === 'nfa' ? nfa : dfa || nfa;
+
+            // Calculate arrow path with curves for better visibility
+            const getArrowPath = (from, to, isLoop, offset = 0) => {
+                if (isLoop) {
+                    const loopSize = 40;
+                    const cx = from.x;
+                    const cy = from.y - 35;
+                    return {
+                        path: `M ${from.x} ${from.y - 25} C ${cx - loopSize} ${cy - loopSize}, ${cx + loopSize} ${cy - loopSize}, ${from.x + 5} ${from.y - 25}`,
+                        labelX: from.x,
+                        labelY: from.y - 70,
+                        arrowX: from.x + 5,
+                        arrowY: from.y - 25,
+                        angle: 45
+                    };
+                }
+
+                const dx = to.x - from.x;
+                const dy = to.y - from.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                const nx = dx / distance;
+                const ny = dy / distance;
+                
+                const radius = 25;
+                const startX = from.x + nx * radius;
+                const startY = from.y + ny * radius;
+                const endX = to.x - nx * radius;
+                const endY = to.y - ny * radius;
+                
+                const midX = (startX + endX) / 2;
+                const midY = (startY + endY) / 2;
+                const perpX = -ny * offset;
+                const perpY = nx * offset;
+                const controlX = midX + perpX;
+                const controlY = midY + perpY;
+                
+                const t = 0.9;
+                const curveX = (1-t)*(1-t)*startX + 2*(1-t)*t*controlX + t*t*endX;
+                const curveY = (1-t)*(1-t)*startY + 2*(1-t)*t*controlY + t*t*endY;
+                const angle = Math.atan2(endY - curveY, endX - curveX) * 180 / Math.PI;
+                
+                return {
+                    path: `M ${startX} ${startY} Q ${controlX} ${controlY} ${endX} ${endY}`,
+                    labelX: controlX,
+                    labelY: controlY,
+                    arrowX: endX,
+                    arrowY: endY,
+                    angle
+                };
+            };
+
+            const addState = () => {
+                const id = `q${nfa.states.length}`;
+                const x = 150 + (nfa.states.length % 4) * 150;
+                const y = 150 + Math.floor(nfa.states.length / 4) * 150;
+                const newState = {
+                    id,
+                    label: id,
+                    isStart: nfa.states.length === 0,
+                    isAccepting: false,
+                    x,
+                    y
+                };
+                setNfa({ ...nfa, states: [...nfa.states, newState] });
+            };
+
+            const deleteState = (stateId) => {
+                setNfa({
+                    ...nfa,
+                    states: nfa.states.filter(s => s.id !== stateId),
+                    transitions: nfa.transitions.filter(t => t.from !== stateId && t.to !== stateId)
+                });
+                setSelectedState(null);
+            };
+
+            const toggleAccepting = (stateId) => {
+                setNfa({
+                    ...nfa,
+                    states: nfa.states.map(s =>
+                        s.id === stateId ? { ...s, isAccepting: !s.isAccepting } : s
+                    )
+                });
+            };
+
+            const setStartState = (stateId) => {
+                setNfa({
+                    ...nfa,
+                    states: nfa.states.map(s => ({ ...s, isStart: s.id === stateId }))
+                });
+            };
+
+            const handleAddTransition = () => {
+                if (transFrom && transTo && transSymbol) {
+                    const id = `t${nfa.transitions.length}`;
+                    const newTransition = { id, from: transFrom, to: transTo, symbol: transSymbol };
+                    setNfa({ ...nfa, transitions: [...nfa.transitions, newTransition] });
+                    setTransFrom('');
+                    setTransTo('');
+                    setTransSymbol('');
+                }
+            };
+
+            const deleteTransition = (transId) => {
+                setNfa({
+                    ...nfa,
+                    transitions: nfa.transitions.filter(t => t.id !== transId)
+                });
+            };
+
+            const updateAlphabet = () => {
+                const symbols = alphabetInput.split(',').map(s => s.trim()).filter(s => s);
+                setNfa({ ...nfa, alphabet: symbols });
+            };
+
+            const validateNFA = () => {
+                const errors = [];
+                
+                const startStates = nfa.states.filter(s => s.isStart);
+                if (startStates.length === 0) {
+                    errors.push('No start state defined');
+                } else if (startStates.length > 1) {
+                    errors.push('Multiple start states defined (must be exactly one)');
+                }
+
+                nfa.transitions.forEach(trans => {
+                    if (!nfa.states.find(s => s.id === trans.from)) {
+                        errors.push(`Transition from invalid state: ${trans.from}`);
+                    }
+                    if (!nfa.states.find(s => s.id === trans.to)) {
+                        errors.push(`Transition to invalid state: ${trans.to}`);
+                    }
+                    if (trans.symbol !== 'λ' && trans.symbol !== 'ε' && !nfa.alphabet.includes(trans.symbol)) {
+                        errors.push(`Invalid symbol in transition: ${trans.symbol}`);
+                    }
+                });
+
+                return errors;
+            };
+
+            // Epsilon closure computation
+            const epsilonClosure = (states, automaton) => {
+                const closure = new Set(states);
+                const stack = Array.from(states);
+
+                while (stack.length > 0) {
+                    const state = stack.pop();
+                    automaton.transitions
+                        .filter(t => t.from === state && (t.symbol === 'λ' || t.symbol === 'ε'))
+                        .forEach(t => {
+                            if (!closure.has(t.to)) {
+                                closure.add(t.to);
+                                stack.push(t.to);
+                            }
+                        });
+                }
+
+                return closure;
+            };
+
+            // FIXED: NFA to DFA conversion with proper trap state handling
+            const convertToDFA = () => {
+                const validationErrors = validateNFA();
+                if (validationErrors.length > 0) {
+                    setErrors(validationErrors);
+                    return;
+                }
+
+                setErrors([]);
+
+                const startState = nfa.states.find(s => s.isStart);
+                const startClosure = epsilonClosure(new Set([startState.id]), nfa);
+
+                const dfaStates = [];
+                const dfaTransitions = [];
+                const stateMap = new Map();
+                const queue = [startClosure];
+                const processed = new Set();
+                
+                const trapStateId = 'TRAP';
+                let trapStateNeeded = false;
+
+                const setToString = (set) => Array.from(set).sort().join(',');
+                
+                // Helper to get or create DFA state
+                const getOrCreateDFAState = (nfaStates) => {
+                    // Empty set means we need a trap state
+                    if (nfaStates.size === 0) {
+                        trapStateNeeded = true;
+                        if (!stateMap.has('TRAP')) {
+                            const idx = dfaStates.length;
+                            const x = 150 + (idx % 4) * 150;
+                            const y = 150 + Math.floor(idx / 4) * 150;
+                            stateMap.set('TRAP', trapStateId);
+                            dfaStates.push({
+                                id: trapStateId,
+                                label: '∅ (trap)',
+                                isStart: false,
+                                isAccepting: false,
+                                x,
+                                y
+                            });
+                        }
+                        return trapStateId;
+                    }
+                    
+                    const key = setToString(nfaStates);
+                    if (!stateMap.has(key)) {
+                        const id = `D${dfaStates.length}`;
+                        const idx = dfaStates.length;
+                        const x = 150 + (idx % 4) * 150;
+                        const y = 150 + Math.floor(idx / 4) * 150;
+                        const label = `{${key}}`;
+                        const isAccepting = Array.from(nfaStates).some(nfaId =>
+                            nfa.states.find(s => s.id === nfaId)?.isAccepting
+                        );
+                        stateMap.set(key, id);
+                        dfaStates.push({
+                            id,
+                            label,
+                            isStart: dfaStates.length === 0,
+                            isAccepting,
+                            x,
+                            y
+                        });
+                    }
+                    return stateMap.get(key);
+                };
+
+                // Create initial state
+                getOrCreateDFAState(startClosure);
+
+                // Process all states
+                while (queue.length > 0) {
+                    const currentSet = queue.shift();
+                    const currentKey = setToString(currentSet);
+
+                    if (processed.has(currentKey)) continue;
+                    processed.add(currentKey);
+
+                    const currentDFAState = getOrCreateDFAState(currentSet);
+
+                    // For each symbol in alphabet, create transition
+                    nfa.alphabet.forEach(symbol => {
+                        const nextStates = new Set();
+                        
+                        // Find all states reachable by this symbol
+                        currentSet.forEach(stateId => {
+                            nfa.transitions
+                                .filter(t => t.from === stateId && t.symbol === symbol)
+                                .forEach(t => nextStates.add(t.to));
+                        });
+
+                        // Apply epsilon closure
+                        const nextClosure = epsilonClosure(nextStates, nfa);
+                        
+                        // Get next DFA state (creates trap state if empty)
+                        const nextDFAState = getOrCreateDFAState(nextClosure);
+                        
+                        // Add transition
+                        dfaTransitions.push({
+                            id: `dt${dfaTransitions.length}`,
+                            from: currentDFAState,
+                            to: nextDFAState,
+                            symbol
+                        });
+
+                        // Queue non-empty, unprocessed states
+                        const nextKey = setToString(nextClosure);
+                        if (nextClosure.size > 0 && !processed.has(nextKey)) {
+                            queue.push(nextClosure);
+                        }
+                    });
+                }
+
+                // Add self-loops to trap state for all alphabet symbols
+                if (trapStateNeeded) {
+                    nfa.alphabet.forEach(symbol => {
+                        dfaTransitions.push({
+                            id: `dt${dfaTransitions.length}`,
+                            from: trapStateId,
+                            to: trapStateId,
+                            symbol
+                        });
+                    });
+                }
+
+                setDfa({
+                    states: dfaStates,
+                    transitions: dfaTransitions,
+                    alphabet: nfa.alphabet
+                });
+                setMode('dfa');
+            };
+
+            const loadExample = () => {
+                const exampleNFA = {
+                    states: [
+                        { id: 'q0', label: 'q0', isStart: true, isAccepting: false, x: 150, y: 200 },
+                        { id: 'q1', label: 'q1', isStart: false, isAccepting: false, x: 350, y: 200 },
+                        { id: 'q2', label: 'q2', isStart: false, isAccepting: true, x: 550, y: 200 }
+                    ],
+                    transitions: [
+                        { id: 't0', from: 'q0', to: 'q0', symbol: 'a' },
+                        { id: 't1', from: 'q0', to: 'q1', symbol: 'a' },
+                        { id: 't2', from: 'q0', to: 'q1', symbol: 'b' },
+                        { id: 't3', from: 'q1', to: 'q2', symbol: 'b' },
+                        { id: 't4', from: 'q1', to: 'q2', symbol: 'λ' }
+                    ],
+                    alphabet: ['a', 'b']
+                };
+                setNfa(exampleNFA);
+                setAlphabetInput('a,b');
+                setDfa(null);
+                setMode('nfa');
+            };
+
+            const clearAll = () => {
+                setNfa({ states: [], transitions: [], alphabet: ['a', 'b'] });
+                setDfa(null);
+                setMode('nfa');
+                setErrors([]);
+                setAlphabetInput('a,b');
+            };
+
+            const handleMouseDown = (stateId, e) => {
+                e.stopPropagation();
+                const state = currentAutomaton.states.find(s => s.id === stateId);
+                if (state && mode === 'nfa') {
+                    setDraggingState(stateId);
+                    setDragOffset({ x: e.clientX - state.x, y: e.clientY - state.y });
+                    setSelectedState(stateId);
+                } else if (state) {
+                    setSelectedState(stateId);
+                }
+            };
+
+            const handleMouseMove = (e) => {
+                if (draggingState && mode === 'nfa') {
+                    const rect = svgRef.current.getBoundingClientRect();
+                    const newX = e.clientX - rect.left - dragOffset.x;
+                    const newY = e.clientY - rect.top - dragOffset.y;
+                    setNfa({
+                        ...nfa,
+                        states: nfa.states.map(s =>
+                            s.id === draggingState ? { ...s, x: newX, y: newY } : s
+                        )
+                    });
+                }
+            };
+
+            const handleMouseUp = () => {
+                setDraggingState(null);
+            };
+
+            // Group transitions by from-to pair
+            const groupedTransitions = currentAutomaton.transitions.reduce((acc, trans) => {
+                const key = `${trans.from}-${trans.to}`;
+                if (!acc[key]) acc[key] = [];
+                acc[key].push(trans);
+                return acc;
+            }, {});
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 text-white p-6">
+                    <div className="max-w-7xl mx-auto">
+                        <div className="mb-8 text-center">
+                            <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">
+                                Finite Automata Visualizer
+                            </h1>
+                            <p className="text-gray-300">Design NFAs and convert them to DFAs with trap states</p>
+                        </div>
+
+                        <div className="bg-slate-800/50 backdrop-blur rounded-lg p-6 mb-6 border border-slate-700">
+                            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 mb-4">
+                                <button
+                                    onClick={addState}
+                                    className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg transition"
+                                >
+                                    <Plus size={18} />
+                                    Add State
+                                </button>
+                                <button
+                                    onClick={loadExample}
+                                    className="flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 px-4 py-2 rounded-lg transition"
+                                >
+                                    <Play size={18} />
+                                    Load Example
+                                </button>
+                                <button
+                                    onClick={convertToDFA}
+                                    disabled={nfa.states.length === 0}
+                                    className="flex items-center justify-center gap-2 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-600 disabled:cursor-not-allowed px-4 py-2 rounded-lg transition"
+                                >
+                                    <CheckCircle size={18} />
+                                    Convert to DFA
+                                </button>
+                                <button
+                                    onClick={() => setMode(mode === 'nfa' ? 'dfa' : 'nfa')}
+                                    disabled={!dfa}
+                                    className="flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-600 disabled:cursor-not-allowed px-4 py-2 rounded-lg transition"
+                                >
+                                    View {mode === 'nfa' ? 'DFA' : 'NFA'}
+                                </button>
+                                <button
+                                    onClick={clearAll}
+                                    className="flex items-center justify-center gap-2 bg-red-600 hover:bg-red-700 px-4 py-2 rounded-lg transition"
+                                >
+                                    <Trash2 size={18} />
+                                    Clear All
+                                </button>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
+                                <label className="text-sm font-medium whitespace-nowrap">Alphabet:</label>
+                                <input
+                                    type="text"
+                                    value={alphabetInput}
+                                    onChange={(e) => setAlphabetInput(e.target.value)}
+                                    onBlur={updateAlphabet}
+                                    className="flex-1 bg-slate-700 px-3 py-2 rounded border border-slate-600 focus:border-blue-500 focus:outline-none"
+                                    placeholder="a,b,c"
+                                />
+                                <span className="text-sm text-gray-400">Use λ or ε for epsilon</span>
+                            </div>
+                        </div>
+
+                        {errors.length > 0 && (
+                            <div className="bg-red-900/30 border border-red-600 rounded-lg p-4 mb-6">
+                                <div className="flex items-center gap-2 mb-2">
+                                    <AlertCircle size={20} />
+                                    <h3 className="font-semibold">Validation Errors</h3>
+                                </div>
+                                <ul className="list-disc list-inside space-y-1 text-sm">
+                                    {errors.map((err, idx) => (
+                                        <li key={idx}>{err}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                            <div className="lg:col-span-2 bg-slate-800/50 backdrop-blur rounded-lg p-6 border border-slate-700">
+                                <h2 className="text-xl font-bold mb-4">{mode === 'nfa' ? 'NFA' : 'DFA'} Visualization</h2>
+                                <div className="relative">
+                                    <svg
+                                        ref={svgRef}
+                                        className="w-full h-[500px] bg-slate-900 rounded-lg border border-slate-700 cursor-move"
+                                        onMouseMove={handleMouseMove}
+                                        onMouseUp={handleMouseUp}
+                                        onMouseLeave={handleMouseUp}
+                                        onClick={() => setSelectedState(null)}
+                                    >
+                                        <defs>
+                                            <marker
+                                                id="arrowhead"
+                                                markerWidth="10"
+                                                markerHeight="10"
+                                                refX="9"
+                                                refY="3"
+                                                orient="auto"
+                                            >
+                                                <polygon points="0 0, 10 3, 0 6" fill="#6B7280" />
+                                            </marker>
+                                            <marker
+                                                id="arrowhead-lambda"
+                                                markerWidth="10"
+                                                markerHeight="10"
+                                                refX="9"
+                                                refY="3"
+                                                orient="auto"
+                                            >
+                                                <polygon points="0 0, 10 3, 0 6" fill="#F59E0B" />
+                                            </marker>
+                                            <marker
+                                                id="arrowhead-start"
+                                                markerWidth="10"
+                                                markerHeight="10"
+                                                refX="9"
+                                                refY="3"
+                                                orient="auto"
+                                            >
+                                                <polygon points="0 0, 10 3, 0 6" fill="#EF4444" />
+                                            </marker>
+                                        </defs>
+
+                                        {/* Draw transitions */}
+                                        {Object.entries(groupedTransitions).map(([key, transitions]) => {
+                                            const [fromId, toId] = key.split('-');
+                                            const fromState = currentAutomaton.states.find(s => s.id === fromId);
+                                            const toState = currentAutomaton.states.find(s => s.id === toId);
+                                            
+                                            if (!fromState || !toState) return null;
+                                            
+                                            const isLoop = fromId === toId;
+                                            const hasReverse = groupedTransitions[`${toId}-${fromId}`];
+                                            const offset = hasReverse && !isLoop ? 30 : 0;
+                                            const symbols = transitions.map(t => t.symbol).join(',');
+                                            const isLambda = transitions.some(t => t.symbol === 'λ' || t.symbol === 'ε');
+                                            const arrow = getArrowPath(fromState, toState, isLoop, offset);
+
+                                            return (
+                                                <g key={key}>
+                                                    <path
+                                                        d={arrow.path}
+                                                        stroke={isLambda ? '#F59E0B' : '#6B7280'}
+                                                        strokeWidth="2"
+                                                        fill="none"
+                                                        strokeDasharray={isLambda ? '5,5' : 'none'}
+                                                        markerEnd={`url(#${isLambda ? 'arrowhead-lambda' : 'arrowhead'})`}
+                                                    />
+                                                    <text
+                                                        x={arrow.labelX}
+                                                        y={arrow.labelY}
+                                                        textAnchor="middle"
+                                                        className="text-sm font-mono no-select"
+                                                        fill={isLambda ? '#F59E0B' : '#E5E7EB'}
+                                                    >
+                                                        {symbols}
+                                                    </text>
+                                                </g>
+                                            );
+                                        })}
+
+                                        {/* Draw start arrows */}
+                                        {currentAutomaton.states.filter(s => s.isStart).map(state => (
+                                            <g key={`start-${state.id}`}>
+                                                <line
+                                                    x1={state.x - 60}
+                                                    y1={state.y}
+                                                    x2={state.x - 30}
+                                                    y2={state.y}
+                                                    stroke="#EF4444"
+                                                    strokeWidth="3"
+                                                    markerEnd="url(#arrowhead-start)"
+                                                />
+                                                <text
+                                                    x={state.x - 65}
+                                                    y={state.y - 5}
+                                                    className="text-xs no-select"
+                                                    fill="#EF4444"
+                                                >
+                                                    start
+                                                </text>
+                                            </g>
+                                        ))}
+
+                                        {/* Draw states */}
+                                        {currentAutomaton.states.map(state => (
+                                            <g
+                                                key={state.id}
+                                                onMouseDown={(e) => handleMouseDown(state.id, e)}
+                                                style={{ cursor: mode === 'nfa' ? 'move' : 'pointer' }}
+                                            >
+                                                {/* Outer circle for accepting states */}
+                                                {state.isAccepting && (
+                                                    <circle
+                                                        cx={state.x}
+                                                        cy={state.y}
+                                                        r="30"
+                                                        fill="none"
+                                                        stroke="#10B981"
+                                                        strokeWidth="3"
+                                                    />
+                                                )}
+                                                {/* Main circle */}
+                                                <circle
+                                                    cx={state.x}
+                                                    cy={state.y}
+                                                    r="25"
+                                                    fill={state.id === 'TRAP' ? '#6B7280' : (state.isStart ? '#EF4444' : '#4F46E5')}
+                                                    stroke={selectedState === state.id ? '#7C3AED' : '#312E81'}
+                                                    strokeWidth="3"
+                                                />
+                                                <text
+                                                    x={state.x}
+                                                    y={state.y + 5}
+                                                    textAnchor="middle"
+                                                    className="text-xs font-bold no-select"
+                                                    fill="white"
+                                                    style={{ pointerEvents: 'none' }}
+                                                >
+                                                    {state.label.length > 15 ? state.label.substring(0, 12) + '...' : state.label}
+                                                </text>
+                                            </g>
+                                        ))}
+                                    </svg>
+                                </div>
+                                <div className="mt-4 text-sm text-gray-400 space-y-1">
+                                    <p>• <span className="text-red-400">Red nodes</span> = Start state (with incoming arrow)</p>
+                                    <p>• <span className="text-green-400">Double circle</span> = Accepting state</p>
+                                    <p>• <span className="text-gray-400">Gray nodes</span> = Trap/Dead state (∅)</p>
+                                    <p>• <span className="text-amber-400">Dashed lines</span> = λ/ε transitions</p>
+                                    <p>• {mode === 'nfa' ? 'Drag states to reposition' : 'Click states to select'}</p>
+                                </div>
+                            </div>
+
+                            <div className="space-y-6">
+                                <div className="bg-slate-800/50 backdrop-blur rounded-lg p-6 border border-slate-700">
+                                    <h3 className="text-lg font-semibold mb-4">States ({currentAutomaton.states.length})</h3>
+                                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                                        {currentAutomaton.states.length === 0 ? (
+                                            <p className="text-gray-400 text-sm text-center py-4">No states yet.</p>
+                                        ) : (
+                                            currentAutomaton.states.map(state => (
+                                                <div
+                                                    key={state.id}
+                                                    className={`flex items-center justify-between p-3 rounded transition ${
+                                                        selectedState === state.id ? 'bg-purple-600/30 border border-purple-500' : 'bg-slate-700/50'
+                                                    }`}
+                                                >
+                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                        <span className="font-medium text-sm">{state.label}</span>
+                                                        {state.isStart && <span className="text-xs bg-red-600 px-2 py-1 rounded">Start</span>}
+                                                        {state.isAccepting && <span className="text-xs bg-green-600 px-2 py-1 rounded">Accept</span>}
+                                                        {state.id === 'TRAP' && <span className="text-xs bg-gray-600 px-2 py-1 rounded">Trap</span>}
+                                                    </div>
+                                                    {mode === 'nfa' && (
+                                                        <div className="flex gap-1">
+                                                            <button
+                                                                onClick={() => toggleAccepting(state.id)}
+                                                                className="p-1 hover:bg-green-600/30 rounded transition"
+                                                                title="Toggle Accepting"
+                                                            >
+                                                                <CheckCircle size={16} />
+                                                            </button>
+                                                            <button
+                                                                onClick={() => setStartState(state.id)}
+                                                                className="p-1 hover:bg-red-600/30 rounded transition"
+                                                                title="Set as Start"
+                                                            >
+                                                                <Play size={16} />
+                                                            </button>
+                                                            <button
+                                                                onClick={() => deleteState(state.id)}
+                                                                className="p-1 hover:bg-red-600/30 rounded transition"
+                                                                title="Delete"
+                                                            >
+                                                                <Trash2 size={16} />
+                                                            </button>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                </div>
+
+                                {mode === 'nfa' && (
+                                    <>
+                                        <div className="bg-slate-800/50 backdrop-blur rounded-lg p-6 border border-slate-700">
+                                            <h3 className="text-lg font-semibold mb-4">Add Transition</h3>
+                                            <div className="space-y-3">
+                                                <select 
+                                                    value={transFrom}
+                                                    onChange={(e) => setTransFrom(e.target.value)}
+                                                    className="w-full bg-slate-700 px-3 py-2 rounded border border-slate-600 focus:border-blue-500 focus:outline-none"
+                                                >
+                                                    <option value="">From State</option>
+                                                    {nfa.states.map(s => (
+                                                        <option key={s.id} value={s.id}>{s.label}</option>
+                                                    ))}
+                                                </select>
+                                                <select 
+                                                    value={transTo}
+                                                    onChange={(e) => setTransTo(e.target.value)}
+                                                    className="w-full bg-slate-700 px-3 py-2 rounded border border-slate-600 focus:border-blue-500 focus:outline-none"
+                                                >
+                                                    <option value="">To State</option>
+                                                    {nfa.states.map(s => (
+                                                        <option key={s.id} value={s.id}>{s.label}</option>
+                                                    ))}
+                                                </select>
+                                                <input
+                                                    value={transSymbol}
+                                                    onChange={(e) => setTransSymbol(e.target.value)}
+                                                    type="text"
+                                                    placeholder="Symbol (a, b, λ, ε)"
+                                                    className="w-full bg-slate-700 px-3 py-2 rounded border border-slate-600 focus:border-blue-500 focus:outline-none"
+                                                />
+                                                <button
+                                                    onClick={handleAddTransition}
+                                                    disabled={!transFrom || !transTo || !transSymbol}
+                                                    className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 disabled:cursor-not-allowed px-4 py-2 rounded transition"
+                                                >
+                                                    Add Transition
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div className="bg-slate-800/50 backdrop-blur rounded-lg p-6 border border-slate-700">
+                                            <h3 className="text-lg font-semibold mb-4">Transitions ({nfa.transitions.length})</h3>
+                                            <div className="space-y-2 max-h-64 overflow-y-auto">
+                                                {nfa.transitions.length === 0 ? (
+                                                    <p className="text-gray-400 text-sm text-center py-4">No transitions yet.</p>
+                                                ) : (
+                                                    nfa.transitions.map(trans => (
+                                                        <div key={trans.id} className="flex items-center justify-between p-2 bg-slate-700/50 rounded">
+                                                            <span className="text-sm">
+                                                                {trans.from} →
+                                                                <span className={`font-mono mx-1 ${(trans.symbol === 'λ' || trans.symbol === 'ε') ? 'text-amber-400' : ''}`}>
+                                                                    {trans.symbol}
+                                                                </span>
+                                                                → {trans.to}
+                                                            </span>
+                                                            <button
+                                                                onClick={() => deleteTransition(trans.id)}
+                                                                className="p-1 hover:bg-red-600/30 rounded transition"
+                                                                title="Delete"
+                                                            >
+                                                                <Trash2 size={14} />
+                                                            </button>
+                                                        </div>
+                                                    ))
+                                                )}
+                                            </div>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        ReactDOM.render(<AutomataVisualizer />, document.getElementById('root'));
+    </script>
+</body>
+</html>
